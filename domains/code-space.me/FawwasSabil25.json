@@ -1,0 +1,13 @@
+{
+  "owner": {
+    "username": "FawwasSabil25",
+    "email": "fawwas2573@gmail.com"
+  },
+  "records": {
+    "CNAME": "eeb9ff5cbfa24287.vercel-dns-017.com.",
+    "TXT": {
+      "name": "_vercel",
+      "value": "vc-domain-verify=severe.code-space.me,0cf6e83c41c61f37836c"
+    }
+  }
+}
