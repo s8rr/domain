@@ -3,6 +3,11 @@
     "username": "MrLion303"
   },
   "records": {
-    "CNAME": "mrlion303.github.io"
+    "CNAME": "mrlion303.github.io",
+    "TXT": {
+      "name": "_github-pages-challenge-MrLion303.elotearte",
+      "value": "9745c5e56df752592f6f4f64b7b730",
+      "useFullName": true
+    }
   }
 }
