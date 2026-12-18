@@ -1,14 +1,24 @@
 name: Core Domain Validator
 
+# Runs on `pull_request` (NOT `pull_request_target`).
+# - GitHub blocks `pull_request_target` on public repositories by default.
+# - This job checks out and executes code from the pull request, so for fork PRs
+#   the token is read-only and no secrets are exposed.
+# - Everything that needs to write to the PR (labels, comments, closing) lives in
+#   pr-status.yml, which is triggered by `workflow_run` on the default branch and
+#   never executes PR code.
 on:
-  pull_request_target:
+  pull_request:
     branches: [ main ]
     types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
-  pull-requests: write 
-  issues: write        
+
+# Cancel superseded validation runs on the same PR.
+concurrency:
+  group: core-domain-validator-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   validate:
@@ -17,9 +27,7 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-          allow-unsafe-pr-checkout: true
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -33,26 +41,6 @@ jobs:
       - name: Fetch Target Branch for Diffing
         run: git fetch origin main:origin/main
 
-      - name: Check for Bypass or Draft Labels
-        id: check-labels
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const labels = context.payload.pull_request.labels.map(l => l.name);
-            if (labels.includes('bypass')) {
-              console.log('Bypass detected. Exiting.');
-              process.exit(0); 
-            }
-            if (labels.includes('draft')) {
-              console.log('Draft detected. Posting comment.');
-              await github.rest.issues.createComment({ 
-                ...context.repo, 
-                issue_number: context.issue.number, 
-                body: '🚧 PR marked as draft. Validation skipped.' 
-              });
-              process.exit(1); 
-            }
-
       - name: Extract PR File Diffs
         run: node util/get-pr-files.js
 
@@ -64,24 +52,35 @@ jobs:
           PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
 
-      - name: Handle Ownership Status
-        if: always() && steps.check-labels.outcome != 'failure'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const isSuccess = "${{ steps.validation.outcome }}" === "success";
-            const prNumber = context.issue.number;
+      - name: Compile JSON Registry Index (Dry-Run Test)
+        run: |
+          node -e "
+          const fs = require('fs');
+          const path = require('path');
+          const domainsDir = path.join(process.cwd(), 'domains');
+          const targetedDomains = ['akjon.dev', 'code-space.me', 'id-card.me'];
+          const result = {};
 
-            if (isSuccess) {
-              await github.rest.issues.removeLabel({ ...context.repo, issue_number: prNumber, name: 'ownership: unauthorized' }).catch(() => {});
-              await github.rest.issues.addLabels({ ...context.repo, issue_number: prNumber, labels: ['ownership: verified'] });
-            } else {
-              await github.rest.issues.removeLabel({ ...context.repo, issue_number: prNumber, name: 'ownership: verified' }).catch(() => {});
-              await github.rest.issues.addLabels({ ...context.repo, issue_number: prNumber, labels: ['ownership: unauthorized'] });
-              
-              await github.rest.issues.createComment({
-                ...context.repo,
-                issue_number: prNumber,
-                body: '@s8rr This PR has failed validation and has been marked as ownership: unauthorized. Please review.'
+          targetedDomains.forEach(domain => {
+            result[domain] = [];
+            const dirPath = path.join(domainsDir, domain);
+            if (fs.existsSync(dirPath)) {
+              const files = fs.readdirSync(dirPath);
+              files.forEach(f => {
+                if (f.endsWith('.json') && f !== 'example.json') {
+                  try {
+                    const content = JSON.parse(fs.readFileSync(path.join(dirPath, f), 'utf8'));
+                    result[domain].push({
+                      subdomain: f.replace('.json', '').toLowerCase(),
+                      records: content.records
+                    });
+                  } catch (e) {
+                    console.error('Failed parsing ' + f + ' under ' + domain);
+                  }
+                }
               });
             }
+          });
+
+          fs.writeFileSync('dist-domains.json', JSON.stringify(result, null, 2));
+          "
